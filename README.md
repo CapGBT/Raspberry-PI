@@ -1,8 +1,7 @@
 # Raspberry PI
 
 **Essentially a code template that will be on every Raspberry PI.**
-I would recommend creating a python enviroment for any dependancies:
-
+## I would recommend creating a python enviroment for any dependancies:
 python -m venv venv
 
 .\venv\Scripts\activate
