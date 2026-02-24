@@ -4,6 +4,7 @@
 I would recommend creating a python enviroment for any dependancies:
 
 python -m venv venv
+
 .\venv\Scripts\activate
 
 - There is requiremnts.txt that list all dependacnies that need to be installed.
