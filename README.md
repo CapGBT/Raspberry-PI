@@ -1,6 +1,6 @@
-###Raspberry PI
+# Raspberry PI
 
-##Code template that will be on every Raspberry PI
+## Code template that will be on every Raspberry PI
 I would recommend creating a python enviroment for any dependancies:
 
 python -m venv venv
