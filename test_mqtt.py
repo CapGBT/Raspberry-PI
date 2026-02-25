@@ -2,11 +2,11 @@ import paho.mqtt.client as mqtt
 import ssl
 import time
 
-BROKER = "1778b8de442045ada9e3bf18178e1da8.s1.eu.hivemq.cloud"
+BROKER = ""
 PORT = 8883
-USERNAME = "pi_sensor"
-PASSWORD = "S3cureSens0rP@ssword"
-TOPIC = "lots/lot_1/delta"
+USERNAME = ""
+PASSWORD = ""
+TOPIC = ""
 PI_ID = 1
 
 def on_connect(client, userdata, flags, rc, properties):
