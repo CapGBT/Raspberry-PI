@@ -13,7 +13,6 @@ PASSWORD = os.environ["MQTT_PASSWORD"]
 TOPIC = os.environ["TOPIC"]
 PI_ID = int(os.environ["PI_ID"])
 
-
 def on_connect(client, userdata, flags, rc, properties):
         if rc == 0:
                 print(f"Connected to HiveMQ Cloud!")
