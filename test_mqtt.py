@@ -1,13 +1,18 @@
+from dotenv import load_dotenv
 import paho.mqtt.client as mqtt
 import ssl
 import time
+import os
 
-BROKER = "1778b8de442045ada9e3bf18178e1da8.s1.eu.hivemq.cloud"
-PORT = 8883
-USERNAME = "pi_sensor"
-PASSWORD = "S3cureSens0rP@ssword"
-TOPIC = "lots/lot_1/delta"
-PI_ID = 1
+load_dotenv()
+
+BROKER = os.environ["BROKER"]
+PORT = int(os.environ["PORT"])
+USERNAME = os.environ["MQTT_USERNAME"]
+PASSWORD = os.environ["MQTT_PASSWORD"]
+TOPIC = os.environ["TOPIC"]
+PI_ID = int(os.environ["PI_ID"])
+
 
 def on_connect(client, userdata, flags, rc, properties):
         if rc == 0:
@@ -17,7 +22,7 @@ def on_connect(client, userdata, flags, rc, properties):
                 for i in range(10):
                         client.publish(TOPIC, "{\"delta\":+1, \"pi\"," + str(PI_ID) + "}", qos=1)
         else:
-                print(f"COnnection failed: '{rc}'")
+                print(f"Connection failed: '{rc}'")
 def on_message(client, userdata, msg):
         print(f"Recceived: '{msg.payload.decode()}' with topic: '{msg.topic}'")
         client.disconnect()

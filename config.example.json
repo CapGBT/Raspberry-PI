@@ -1,8 +1,0 @@
-{
-    "BROKER": "broker url",
-    "PORT": 8883,
-    "USERNAME": "username",
-    "PASSWORD": "password",
-    "TOPIC": "lots/{lot number}/delta",
-    "PI_ID": 1
-}
