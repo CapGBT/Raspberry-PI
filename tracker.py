@@ -1,7 +1,7 @@
 """
-Centroid-based vehicle tracker with count line crossing detection.
+Centroid-based vehicle tracker with trigger zone detection.
 Tracks individual vehicles frame-to-frame and detects when they
-cross a configured count line, producing +1 (entry) or -1 (exit) events.
+enter configured entry/exit zones, producing +1 or -1 events.
 """
 
 import json
@@ -9,15 +9,10 @@ import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from detector import VehicleDetection, detection_center
-
-
-@dataclass
-class CountLine:
-    """A line across the camera view that detects vehicle crossings."""
-    start: list       #[x, y]
-    end: list         #[x, y]
-    deadband: float   #Pixels of dead zone around the line to prevent flickering
 
 
 @dataclass
@@ -27,58 +22,55 @@ class TrackState:
     center: tuple
     bbox: list
     missing_frames: int = 0
-    line_side: str = ""    #"positive", "negative", or "" if not yet determined
+    in_entry_zone: bool = False
+    in_exit_zone: bool = False
+    counted_entry: bool = False   #Has this track already triggered an entry
+    counted_exit: bool = False    #Has this track already triggered an exit
 
 
-def load_count_line(config_path):
-    """Load count line from a lot config JSON file."""
+def point_in_polygon(point, polygon):
+    """Check if a point is inside a polygon using OpenCV."""
+    contour = np.array(polygon, dtype=np.int32)
+    return cv2.pointPolygonTest(contour, point, False) >= 0
+
+
+def load_zones(config_path):
+    """
+    Load entry and exit zone polygons from a lot config JSON file.
+
+    Returns:
+        entry_zone: list of [x, y] points, or empty list if not defined
+        exit_zone: list of [x, y] points, or empty list if not defined
+    """
     path = Path(config_path)
     if not path.exists():
-        print(f"[Tracker] Config not found: {config_path}, using default center line")
-        return CountLine(start=[0, 240], end=[640, 240], deadband=20.0)
+        print(f"[Tracker] Config not found: {config_path}, using empty zones")
+        return [], []
 
     with open(path, "r", encoding="utf-8") as f:
         config = json.load(f)
 
-    line_data = config.get("count_line", {})
-    return CountLine(
-        start=line_data.get("start", [0, 240]),
-        end=line_data.get("end", [640, 240]),
-        deadband=float(line_data.get("deadband", 20.0)),
-    )
+    entry_zone = config.get("entry_zone", [])
+    exit_zone = config.get("exit_zone", [])
 
+    if not entry_zone:
+        print("[Tracker] WARNING: No entry_zone defined in config")
+    if not exit_zone:
+        print("[Tracker] WARNING: No exit_zone defined in config")
 
-def signed_distance(point, line):
-    """
-    Compute signed distance from a point to the count line.
-    Positive = one side, negative = the other side.
-    """
-    x1, y1 = line.start
-    x2, y2 = line.end
-    px, py = point
-    numerator = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)
-    denominator = math.hypot(x2 - x1, y2 - y1) or 1.0
-    return numerator / denominator
-
-
-def classify_side(distance, deadband):
-    """Determine which side of the line a point is on, with deadband."""
-    if distance > deadband:
-        return "positive"
-    if distance < -deadband:
-        return "negative"
-    return "middle"
+    return entry_zone, exit_zone
 
 
 class CentroidTracker:
     """
     Tracks vehicles by matching detections to existing tracks using
-    closest centroid distance. Detects when tracked vehicles cross
-    the count line and returns +1 (entry) or -1 (exit) events.
+    closest centroid distance. Detects when tracked vehicles enter
+    the entry or exit trigger zones and returns +1 or -1 events.
     """
 
-    def __init__(self, count_line, max_distance=70.0, max_missing=10):
-        self.count_line = count_line
+    def __init__(self, entry_zone, exit_zone, max_distance=70.0, max_missing=10):
+        self.entry_zone = entry_zone
+        self.exit_zone = exit_zone
         self.max_distance = max_distance
         self.max_missing = max_missing
         self.next_track_id = 1
@@ -112,15 +104,20 @@ class CentroidTracker:
                 track_id = self.next_track_id
                 self.next_track_id += 1
 
-                #Determine which side of the line it started on
-                dist = signed_distance(center, self.count_line)
-                side = classify_side(dist, self.count_line.deadband)
+                #Check if it spawned inside a zone already
+                in_entry = self.entry_zone and point_in_polygon(center, self.entry_zone)
+                in_exit = self.exit_zone and point_in_polygon(center, self.exit_zone)
 
                 self.tracks[track_id] = TrackState(
                     track_id=track_id,
                     center=center,
                     bbox=detection.bbox,
-                    line_side=side,
+                    in_entry_zone=in_entry,
+                    in_exit_zone=in_exit,
+                    #If it spawned inside a zone, mark it as already counted
+                    #so it doesn't trigger on first appearance
+                    counted_entry=in_entry,
+                    counted_exit=in_exit,
                 )
             else:
                 #Update existing track
@@ -130,8 +127,8 @@ class CentroidTracker:
                 track.bbox = detection.bbox
                 track.missing_frames = 0
 
-                #Check for line crossing
-                event = self._check_crossing(track, center)
+                #Check for zone transitions
+                event = self._check_zones(track, center)
                 if event != 0:
                     events.append(event)
 
@@ -162,37 +159,43 @@ class CentroidTracker:
 
         return best_id
 
-    def _check_crossing(self, track, center):
+    def _check_zones(self, track, center):
         """
-        Check if a track has crossed the count line.
-        Returns +1 for entry, -1 for exit, 0 for no crossing.
+        Check if a track has entered a trigger zone.
+        Returns +1 for entry, -1 for exit, 0 for no event.
+        A track can only trigger each zone once to prevent double counting.
+        If a track leaves a zone, it can trigger again on re-entry.
         """
-        dist = signed_distance(center, self.count_line)
-        current_side = classify_side(dist, self.count_line.deadband)
+        #Check entry zone
+        if self.entry_zone:
+            was_in_entry = track.in_entry_zone
+            now_in_entry = point_in_polygon(center, self.entry_zone)
+            track.in_entry_zone = now_in_entry
 
-        #Skip if in the deadband zone
-        if current_side == "middle":
-            return 0
+            #Transitioned from outside to inside
+            if now_in_entry and not was_in_entry and not track.counted_entry:
+                track.counted_entry = True
+                self.entry_count += 1
+                return 1    #+1 entry
 
-        previous_side = track.line_side
+            #Left the zone, allow future re-entry
+            if not now_in_entry and was_in_entry:
+                track.counted_entry = False
 
-        #First time seeing this track on a definite side
-        if previous_side == "" or previous_side == "middle":
-            track.line_side = current_side
-            return 0
+        #Check exit zone
+        if self.exit_zone:
+            was_in_exit = track.in_exit_zone
+            now_in_exit = point_in_polygon(center, self.exit_zone)
+            track.in_exit_zone = now_in_exit
 
-        #No change
-        if current_side == previous_side:
-            return 0
+            #Transitioned from outside to inside
+            if now_in_exit and not was_in_exit and not track.counted_exit:
+                track.counted_exit = True
+                self.exit_count += 1
+                return -1   #-1 exit
 
-        #Crossing detected
-        track.line_side = current_side
-
-        if previous_side == "negative" and current_side == "positive":
-            self.entry_count += 1
-            return 1    #+1 entry
-        elif previous_side == "positive" and current_side == "negative":
-            self.exit_count += 1
-            return -1   #-1 exit
+            #Left the zone, allow future re-entry
+            if not now_in_exit and was_in_exit:
+                track.counted_exit = False
 
         return 0

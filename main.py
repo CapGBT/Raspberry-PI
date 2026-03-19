@@ -3,7 +3,7 @@ Parking lot vehicle monitor for Raspberry Pi.
 
 Captures frames from a USB webcam, detects vehicles, tracks them
 using centroid matching, and publishes +1 (entry) or -1 (exit)
-events over MQTT when vehicles cross the configured count line.
+events over MQTT when vehicles enter configured trigger zones.
 
 Usage:
     Mock mode (one vehicle enters):     python main.py --mock
@@ -21,7 +21,7 @@ import signal
 from dotenv import load_dotenv
 
 from detector import MockDetector, CyclingMockDetector, YOLODetector, detection_center
-from tracker import CentroidTracker, load_count_line
+from tracker import CentroidTracker, load_zones
 from camera import Camera
 from mqtt_client import ParkingMQTTClient
 
@@ -98,18 +98,35 @@ def validate_config():
 
 
 def draw_preview(frame, detections, tracked, tracker, use_mock, mock_test):
-    """Draw detection overlay on the preview frame."""
+    """Draw detection overlay with trigger zones on the preview frame."""
     import cv2
+    import numpy as np
 
     display = frame.copy()
-    line = tracker.count_line
 
-    #Draw count line
-    cv2.line(display, tuple(line.start), tuple(line.end), (0, 255, 255), 2)
-    mid_x = (line.start[0] + line.end[0]) // 2
-    mid_y = (line.start[1] + line.end[1]) // 2
-    cv2.putText(display, "COUNT LINE", (mid_x - 60, mid_y - 10),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+    #Draw entry zone (green overlay)
+    if tracker.entry_zone:
+        pts = np.array(tracker.entry_zone, dtype=np.int32)
+        overlay = display.copy()
+        cv2.fillPoly(overlay, [pts], (0, 180, 0))
+        display = cv2.addWeighted(overlay, 0.3, display, 0.7, 0)
+        cv2.polylines(display, [pts], True, (0, 255, 0), 2)
+        cx = sum(p[0] for p in tracker.entry_zone) // len(tracker.entry_zone)
+        cy = sum(p[1] for p in tracker.entry_zone) // len(tracker.entry_zone)
+        cv2.putText(display, "ENTRY", (cx - 30, cy),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+
+    #Draw exit zone (red overlay)
+    if tracker.exit_zone:
+        pts = np.array(tracker.exit_zone, dtype=np.int32)
+        overlay = display.copy()
+        cv2.fillPoly(overlay, [pts], (0, 0, 180))
+        display = cv2.addWeighted(overlay, 0.3, display, 0.7, 0)
+        cv2.polylines(display, [pts], True, (0, 0, 255), 2)
+        cx = sum(p[0] for p in tracker.exit_zone) // len(tracker.exit_zone)
+        cy = sum(p[1] for p in tracker.exit_zone) // len(tracker.exit_zone)
+        cv2.putText(display, "EXIT", (cx - 25, cy),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
     #Draw detection bounding boxes
     for det in detections:
@@ -118,9 +135,9 @@ def draw_preview(frame, detections, tracked, tracker, use_mock, mock_test):
 
     #Draw track IDs at center points
     for track_id, center in tracked.items():
-        cv2.circle(display, center, 5, (0, 255, 0), -1)
+        cv2.circle(display, center, 5, (0, 255, 255), -1)
         cv2.putText(display, f"T{track_id}", (center[0] + 8, center[1] - 8),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
 
     #Draw HUD
     if mock_test:
@@ -158,17 +175,21 @@ def run(use_mock=False, mock_test=False, show_preview=False):
         detector = CyclingMockDetector(frame_width=FRAME_WIDTH, frame_height=FRAME_HEIGHT)
     elif use_mock:
         print(f"[Main] Running in MOCK mode (PI_ID: {PI_ID}, LOT_ID: {LOT_ID})")
-        detector = MockDetector(frame_height=FRAME_HEIGHT)
+        detector = MockDetector(frame_width=FRAME_WIDTH, frame_height=FRAME_HEIGHT)
     else:
         print(f"[Main] Running in LIVE mode (PI_ID: {PI_ID}, LOT_ID: {LOT_ID})")
         detector = YOLODetector(model_path=MODEL_PATH, confidence=CONFIDENCE)
 
-    #Load count line config and set up tracker
-    count_line = load_count_line(LOT_CONFIG)
-    print(f"[Main] Count line: {count_line.start} -> {count_line.end} (deadband: {count_line.deadband})")
+    #Load zone config and set up tracker
+    entry_zone, exit_zone = load_zones(LOT_CONFIG)
+    if entry_zone:
+        print(f"[Main] Entry zone: {len(entry_zone)} points")
+    if exit_zone:
+        print(f"[Main] Exit zone: {len(exit_zone)} points")
 
     tracker = CentroidTracker(
-        count_line=count_line,
+        entry_zone=entry_zone,
+        exit_zone=exit_zone,
         max_distance=MAX_TRACK_DISTANCE,
         max_missing=MAX_MISSING_FRAMES,
     )
@@ -204,10 +225,10 @@ def run(use_mock=False, mock_test=False, show_preview=False):
             #Run detection
             detections = detector.detect(frame)
 
-            #Update tracker and get crossing events
+            #Update tracker and get zone entry events
             events, tracked = tracker.update(detections)
 
-            #Publish each crossing event individually as +1 or -1
+            #Publish each event individually as +1 or -1
             for event in events:
                 mqtt.publish_event(event)
 
@@ -249,12 +270,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--mock",
         action="store_true",
-        help="Run with mock detector (single vehicle crosses line once)",
+        help="Run with mock detector (single vehicle enters zone once)",
     )
     parser.add_argument(
         "--mock-test",
         action="store_true",
-        help="Run with cycling mock detector to test multiple entry/exit crossings",
+        help="Run with cycling mock detector to test entry and exit zones",
     )
     parser.add_argument(
         "--preview",

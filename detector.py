@@ -43,24 +43,26 @@ class VehicleDetector:
 class MockDetector(VehicleDetector):
     """
     Mock detector that simulates a single vehicle entering once.
-    The vehicle moves from top to bottom, crosses the count line,
-    then exits the frame. One +1 publish, then silence.
+    The vehicle moves from above the entry zone downward into it,
+    triggering one +1 event.
     """
 
-    def __init__(self, frame_height=480):
-        self.frame_count = 0
-        self.vehicle_y = 50
-        self.vehicle_speed = 30
+    def __init__(self, frame_width=640, frame_height=480):
+        self.frame_width = frame_width
         self.frame_height = frame_height
+        self.frame_count = 0
         self.active = True
+
+        #Vehicle starts above the default entry zone and moves down
+        self.vehicle_x = 125
+        self.vehicle_y = 200
+        self.vehicle_speed = 20
 
     def detect(self, frame=None):
         if not self.active:
             return []
 
         self.frame_count += 1
-
-        #Move vehicle downward
         self.vehicle_y += self.vehicle_speed
 
         #Vehicle has left the frame
@@ -68,8 +70,7 @@ class MockDetector(VehicleDetector):
             self.active = False
             return []
 
-        #Return a detection at the current position
-        cx, cy = 320, self.vehicle_y
+        cx, cy = self.vehicle_x, self.vehicle_y
         w, h = 80, 60
         return [VehicleDetection(
             bbox=[cx - w // 2, cy - h // 2, cx + w // 2, cy + h // 2],
@@ -80,17 +81,18 @@ class MockDetector(VehicleDetector):
 
 class CyclingMockDetector(VehicleDetector):
     """
-    Mock detector that continuously spawns vehicles moving in both
-    directions to test entry and exit line-crossing detection.
-    Spawns an entering vehicle, then an exiting vehicle, and repeats.
+    Mock detector that continuously spawns vehicles moving into
+    entry and exit zones to test both +1 and -1 events.
+    Alternates between entry vehicles (moving into entry zone)
+    and exit vehicles (moving into exit zone).
     """
 
-    def __init__(self, frame_width=640, frame_height=480, spawn_interval=20):
+    def __init__(self, frame_width=640, frame_height=480, spawn_interval=15):
         self.frame_width = frame_width
         self.frame_height = frame_height
         self.spawn_interval = spawn_interval
         self.frame_count = 0
-        self.next_spawn = 5
+        self.next_spawn = 3
         self.spawn_index = 0
         self.vehicles = []
 
@@ -100,18 +102,18 @@ class CyclingMockDetector(VehicleDetector):
         #Spawn new vehicles periodically
         if self.frame_count >= self.next_spawn:
             if self.spawn_index % 2 == 0:
-                #Entry: top to bottom
+                #Entry vehicle: starts above entry zone, moves down into it
                 self.vehicles.append({
-                    "cx": 250, "cy": 50,
+                    "cx": 125, "cy": 200,
                     "w": 80, "h": 60,
-                    "dy": 30,
+                    "dy": 20, "dx": 0,
                 })
             else:
-                #Exit: bottom to top
+                #Exit vehicle: starts above exit zone, moves down into it
                 self.vehicles.append({
-                    "cx": 400, "cy": self.frame_height - 50,
+                    "cx": 515, "cy": 200,
                     "w": 80, "h": 60,
-                    "dy": -30,
+                    "dy": 20, "dx": 0,
                 })
             self.spawn_index += 1
             self.next_spawn = self.frame_count + self.spawn_interval
@@ -121,9 +123,10 @@ class CyclingMockDetector(VehicleDetector):
         alive = []
         for v in self.vehicles:
             v["cy"] += v["dy"]
+            v["cx"] += v["dx"]
 
             #Keep if still in frame
-            if 0 <= v["cy"] <= self.frame_height:
+            if 0 <= v["cy"] <= self.frame_height and 0 <= v["cx"] <= self.frame_width:
                 alive.append(v)
                 cx, cy = v["cx"], v["cy"]
                 w, h = v["w"], v["h"]
