@@ -4,6 +4,7 @@ Handles TLS/SSL connection and reconnection logic.
 Only publishes +1 (entry) or -1 (exit) events.
 """
 
+import json
 import ssl
 import paho.mqtt.client as mqtt
 
@@ -14,8 +15,9 @@ class ParkingMQTTClient:
     Publishes vehicle entry/exit events to the topic: lots/{lot_id}/delta
     """
 
-    def __init__(self, broker, port, username, password, lot_id):
+    def __init__(self, broker, port, username, password, lot_id, pi_id):
         self.lot_id = lot_id
+        self.pi_id = pi_id
         self.topic = f"lots/{lot_id}/delta"
         self.connected = False
 
@@ -50,7 +52,7 @@ class ParkingMQTTClient:
 
     def publish_event(self, delta):
         """
-        Publish a single vehicle event.
+        Publish a single vehicle event as JSON.
 
         Args:
             delta: +1 for entry, -1 for exit.
@@ -59,7 +61,8 @@ class ParkingMQTTClient:
             print(f"[MQTT] Not connected, skipping publish (delta: {delta:+d})")
             return
 
-        result = self.client.publish(self.topic, str(delta), qos=1)
+        payload = json.dumps({"delta": delta, "pi": self.pi_id})
+        result = self.client.publish(self.topic, payload, qos=1)
         if result.rc == mqtt.MQTT_ERR_SUCCESS:
             event_type = "ENTRY" if delta > 0 else "EXIT"
             print(f"[MQTT] Published {event_type} ({delta:+d}) to {self.topic}")
