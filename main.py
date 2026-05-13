@@ -93,7 +93,7 @@ def validate_config():
 
     if missing:
         print(f"[Main] ERROR: Missing environment variables: {', '.join(missing)}")
-        print("[Main] Make sure your .env file is set up. See .env.example")
+        print("[Main] Make sure your .env file is set up. See template.env")
         sys.exit(1)
 
 
@@ -198,13 +198,14 @@ def run(use_mock=False, mock_test=False, show_preview=False):
         import cv2
         print("[Main] Preview window enabled (press 'q' to quit)")
 
-    #Set up MQTT
+    #Set up MQTT — pi_id added so payload matches aggregator format
     mqtt = ParkingMQTTClient(
         broker=MQTT_BROKER,
         port=MQTT_PORT,
         username=MQTT_USERNAME,
         password=MQTT_PASSWORD,
         lot_id=LOT_ID,
+        pi_id=PI_ID,
     )
 
     #Wait briefly for MQTT connection
